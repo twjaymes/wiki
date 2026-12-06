@@ -1,0 +1,6 @@
+#!/bin/bash
+# Refuses a commit that stages a likely secret: agent001's secret guard, copied beside this file
+# (agent001#538, agent001's docs/standards.md). Its rules are in secret_guard.py, and this repo's own,
+# if any, in secret-guard.json. `git config core.hooksPath .githooks` turns this on.
+set -e
+exec python3 "$(dirname "$0")/secret_guard.py"

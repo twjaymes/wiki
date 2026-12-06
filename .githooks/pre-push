@@ -1,0 +1,6 @@
+#!/bin/bash
+# The secret guard beside this file must be agent001's, byte for byte (agent001#538): it changes in
+# agent001 and is copied here. Where there's no agent001 checkout (CI, the LAN box, the dev node), it
+# says it skipped.
+set -e
+exec python3 "$(dirname "$0")/secret_guard.py" --check-copy
