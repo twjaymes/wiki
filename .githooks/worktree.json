@@ -1,0 +1,6 @@
+{
+  "_about": "bin/worktree reads this. Its setup turns on .githooks, the secret guard's hooks (agent001#538), its first land; its site checks get a line when work on the site lands.",
+  "setup": [
+    "git config core.hooksPath .githooks"
+  ]
+}
