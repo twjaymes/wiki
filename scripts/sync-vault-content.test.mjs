@@ -72,6 +72,39 @@ describe("stripComments", () => {
   test("takes out a comment holding a code block whole", () => {
     assert.equal(stripComments("%%\n```\ncode\n```\n%%\nafter\n"), "\nafter\n")
   })
+
+  test("a comment never closed, opened mid-line, hides the rest of the note", () => {
+    assert.equal(stripComments("kept %% secret\n\nmore secret\n"), "kept ")
+  })
+
+  test("a line opening and closing ``` is inline code, not a fence", () => {
+    const text = "# Tips\n```bash``` blocks get highlighting.\n%%draft: ask Dana%%\nMore text.\n"
+    assert.equal(stripComments(text), "# Tips\n```bash``` blocks get highlighting.\n\nMore text.\n")
+  })
+
+  test("an escaped backtick opens no code span", () => {
+    assert.equal(
+      stripComments("Type \\` then %%secret%% and `code`\n"),
+      "Type \\` then  and `code`\n",
+    )
+  })
+
+  test("a code span across a line break is code, and a comment after it still goes", () => {
+    assert.equal(stripComments("a `b\nc` %%secret%% `d`\n"), "a `b\nc`  `d`\n")
+  })
+
+  test("a backtick inside an autolink opens no code span", () => {
+    assert.equal(stripComments("<http://x`y> %%secret%% `z`\n"), "<http://x`y>  `z`\n")
+  })
+
+  test("keeps %% in code inside a list and in math", () => {
+    const text = "- item\n  ```\n  %%x%%\n  ```\n\n$%%$ and `%%`\n"
+    assert.equal(stripComments(text), text)
+  })
+
+  test("a byte order mark doesn't shift what is taken out", () => {
+    assert.equal(stripComments("\uFEFFa %%secret%% b\n"), "\uFEFFa  b\n")
+  })
 })
 
 describe("decodeRef", () => {
@@ -112,6 +145,16 @@ describe("sync", () => {
     assert.deepEqual(sync(s.vault, s.content), { notes: 1, attachments: 0 })
     assert.equal(fs.readFileSync(path.join(s.content, "a.md"), "utf8"), "shown  end\n")
     assert.deepEqual(listing(s.content), ["a.md"])
+  })
+
+  test("strips a comment after inline code that looks like a fence", (t) => {
+    const s = scratch(t, {
+      "Public/tips.md":
+        "# Tips\n```bash``` blocks get highlighting.\n%%draft: ask Dana for the client list%%\nMore text.\n",
+    })
+    sync(s.vault, s.content)
+    const written = fs.readFileSync(path.join(s.content, "tips.md"), "utf8")
+    assert.ok(!written.includes("Dana"), written)
   })
 
   test("an image path with a bare % is copied as written", (t) => {

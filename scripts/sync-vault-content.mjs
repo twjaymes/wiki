@@ -12,7 +12,8 @@
 // content/ is committed to this public repo, so a note's Markdown is public on
 // GitHub, not only its built page (wiki#5). So the sync refuses a note with a
 // `password` in its frontmatter, and one whose frontmatter it can't read, since
-// it can't tell whether that one holds a password; and it strips `%%comments%%`.
+// it can't tell whether that one holds a password; and it strips `%%comments%%`,
+// reading the note with the parser the site's build uses.
 // It builds the new content/ in a staging folder beside it and swaps it in only
 // once every note has passed, so a refusal, an error, or a vault with no
 // publishable notes exits 1 and leaves content/ as it was.
@@ -24,6 +25,10 @@ import fs from "node:fs"
 import path from "node:path"
 import os from "node:os"
 import matter from "gray-matter"
+import YAML from "yaml"
+import { unified } from "unified"
+import remarkParse from "remark-parse"
+import { ObsidianFlavoredMarkdown } from "@quartz-community/obsidian-flavored-markdown"
 
 const PUBLIC_FOLDER = "Public"
 const EXCLUDE_DIRS = new Set([".git", ".obsidian", ".claudian", ".trash", "node_modules"])
@@ -77,73 +82,64 @@ export function decodeRef(ref) {
   }
 }
 
-const FRONTMATTER = /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/
-const FENCE = /^ {0,3}(`{3,}|~{3,})/
-const CLOSING_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?\n?$/
+// The parser the site's build reads a note with: Obsidian-flavored Markdown, with the options
+// quartz.config.yaml gives it and comments on. Only its parse runs, never its transforms, which need a
+// build's context; hence the empty one.
+const OFM = "@quartz-community/obsidian-flavored-markdown"
+const siteConfig = YAML.parse(
+  fs.readFileSync(path.join(import.meta.dirname, "..", "quartz.config.yaml"), "utf8"),
+)
+const ofmOptions = siteConfig.plugins.find((plugin) => plugin.source === OFM)?.options
+const markdown = unified()
+  .use(remarkParse)
+  .use(ObsidianFlavoredMarkdown({ ...ofmOptions, comments: true }).markdownPlugins({}))
 
-/** The index of the next run of exactly `n` backticks in `line` from `from`, or -1. */
-function closingRun(line, from, n) {
-  for (let i = line.indexOf("`", from); i !== -1; i = line.indexOf("`", i)) {
-    let end = i
-    while (line[end] === "`") end++
-    if (end - i === n) return i
-    i = end
-  }
-  return -1
-}
+// The nodes Obsidian shows as written, `%%` and all.
+const AS_WRITTEN = new Set(["yaml", "code", "inlineCode", "math", "inlineMath"])
 
 /**
- * A note's text with its Obsidian `%%comments%%` taken out, inline or across lines, so they don't
- * reach the public repo. Frontmatter, fenced code blocks and inline code on one line are kept as
- * written, as Obsidian reads `%%` there as text. A `%%` never closed hides the rest of the note, as in
- * Obsidian. Code this can't see (a fence inside a list or quote, a code span across lines) has its
- * `%%` read as a comment: stripping too much shows on the page, while stripping too little publishes
- * what was hidden.
+ * A note's text with its Obsidian `%%comments%%` taken out, so they don't reach the public repo. The
+ * site's parser says what is code, math or frontmatter, which is kept as written, and what is a
+ * comment, which goes. Outside what it keeps, every `%%` also opens a comment that the next one closes,
+ * or that runs to the end of the note: where that reads more as a comment than the parser does, it
+ * goes too, since stripping too much shows on the page, while stripping too little publishes what was
+ * hidden.
  */
 export function stripComments(text) {
-  const frontmatter = text.match(FRONTMATTER)?.[0] ?? ""
-  let out = frontmatter
-  let fence = null
-  let inComment = false
-  for (const line of text.slice(frontmatter.length).split(/(?<=\n)/)) {
-    if (!inComment && fence) {
-      out += line
-      const close = line.match(CLOSING_FENCE)
-      if (close && close[1][0] === fence[0] && close[1].length >= fence.length) fence = null
-      continue
-    }
-    if (!inComment) {
-      const open = line.match(FENCE)
-      if (open) {
-        fence = open[1]
-        out += line
-        continue
-      }
-    }
-    let i = 0
-    while (i < line.length) {
-      if (inComment) {
-        const close = line.indexOf("%%", i)
-        if (close === -1) break
-        inComment = false
-        i = close + 2
-      } else if (line[i] === "`") {
-        let end = i
-        while (line[end] === "`") end++
-        const close = closingRun(line, end, end - i)
-        const stop = close === -1 ? end : close + (end - i)
-        out += line.slice(i, stop)
-        i = stop
-      } else if (line.startsWith("%%", i)) {
-        inComment = true
-        i += 2
-      } else {
-        out += line[i]
-        i++
-      }
+  // The parser counts its offsets past a byte order mark.
+  const bom = text.startsWith("\uFEFF") ? "\uFEFF" : ""
+  const body = text.slice(bom.length)
+  const kept = [] // [start, end) offsets of what is kept as written, in order
+  const cuts = [] // [start, end) offsets of what goes
+  const visit = (node) => {
+    const { start, end } = node.position // a node without one throws: the sync stops, content/ as it was
+    if (node.type === "comment") cuts.push([start.offset, end.offset])
+    else if (AS_WRITTEN.has(node.type)) kept.push([start.offset, end.offset])
+    else node.children?.forEach(visit)
+  }
+  visit(markdown.parse(body))
+
+  const marks = [] // where each `%%` outside what is kept starts
+  for (let i = body.indexOf("%%"); i !== -1; i = body.indexOf("%%", i)) {
+    const code = kept.find(([start, end]) => start <= i && i < end)
+    if (code) {
+      i = code[1]
+    } else {
+      marks.push(i)
+      i += 2
     }
   }
-  return out
+  for (let k = 0; k < marks.length; k += 2) {
+    cuts.push([marks[k], k + 1 < marks.length ? marks[k + 1] + 2 : body.length])
+  }
+
+  let out = bom
+  let at = 0
+  for (const [start, end] of cuts.sort((a, b) => a[0] - b[0])) {
+    if (start > at) out += body.slice(at, start)
+    at = Math.max(at, end)
+  }
+  return out + body.slice(at)
 }
 
 /**
