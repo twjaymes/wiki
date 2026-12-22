@@ -12,3 +12,5 @@ replit.nix
 .quartz/
 quartz/cli/tui/dist/
 .turbo/
+# The vault sync's staging folder, which a killed sync can leave behind (wiki#5)
+.content-sync-*

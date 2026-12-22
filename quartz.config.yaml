@@ -117,8 +117,10 @@ plugins:
     enabled: true
     options: {}
     order: 45
+  # Off: it reads a page's password from its frontmatter, and content/ is committed to this public
+  # repo, so the password would be public. scripts/sync-vault-content.mjs refuses such a note (wiki#5).
   - source: "@quartz-community/encrypted-pages"
-    enabled: true
+    enabled: false
     options:
       iterations: 600000
       passwordField: password
