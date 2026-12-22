@@ -19,6 +19,8 @@ git commit -m "Update content"
 git push
 ```
 
+`content/` is committed to this public repo, so a note's Markdown is public, not only its page. The sync strips Obsidian `%%comments%%`, and refuses a note with a `password` in its frontmatter, or frontmatter it can't read; encrypted pages are off for the same reason. When it refuses a note, or finds none to publish, it exits 1 and leaves `content/` as it was, so stop there rather than commit.
+
 Pushing to `main` triggers the GitHub Actions workflow in `.github/workflows/deploy.yml`, which builds the site and deploys it to GitHub Pages.
 
 To preview locally before pushing:
