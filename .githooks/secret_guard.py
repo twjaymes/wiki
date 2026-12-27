@@ -81,6 +81,15 @@ TOKENS = [
     ("a Square legacy token", r"sq0(atp|csp)-[A-Za-z0-9_-]{20,}"),
     # A Shopify access token or app secret: `shp`, two letters, `_`, 32 hex digits (ktn-shopify#1).
     ("a Shopify token", r"(^|[^A-Za-z0-9_])shp[a-z]{2}_[A-Fa-f0-9]{32}"),
+    # agent001#798: these pass ASSIGNMENT in JSON, in a URL and under a lower-case name. Each must start a
+    # word. Meta's Graph tokens are `EAA` and any character but Square's A, about 200 long: the run of 80
+    # keeps base64 that happens to start so from matching.
+    ("a Hugging Face token", r"(^|[^A-Za-z0-9_])hf_[A-Za-z0-9]{30,}"),
+    ("a Hugging Face organization token", r"(^|[^A-Za-z0-9_])api_org_[A-Za-z0-9]{30,}"),
+    ("a Meta access token", r"(^|[^A-Za-z0-9_+/-])EAA[B-Za-z0-9][A-Za-z0-9]{80,}"),
+    ("a Google OAuth access token", r"(^|[^A-Za-z0-9_])ya29\.[A-Za-z0-9_-]{20,}"),
+    ("a Google OAuth refresh token", r"(^|[^A-Za-z0-9_./-])1//0[A-Za-z0-9_-]{30,}"),
+    ("a Google OAuth client secret", r"(^|[^A-Za-z0-9_])GOCSPX-[A-Za-z0-9_-]{20,}"),
     # A Discord webhook URL carries its token in its path.
     ("a Discord webhook", r"https://([a-z]+\.)?discord(app)?\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]{20,}"),
 ]
