@@ -15,9 +15,9 @@ It checks the git repo it runs in, and reads the additions file beside itself. T
 
 - By name, every staged path but a deletion, renames included: a rename is how a template becomes a
   secret file. Placeholder files (`.env.example`, `x.template`) pass the name rules.
-- By content, each staged file's added lines, a renamed file's whole content among them. Live-only
-  token prefixes, and an upper-case name holding SECRET, TOKEN, KEY or PASSWORD set to a long opaque
-  value.
+- By content, each staged file's added lines, a renamed file's whole content and a binary file's among
+  them. Live-only token prefixes, and an upper-case name holding SECRET, TOKEN, KEY or PASSWORD, or any
+  other ending in one, set to a long opaque value.
 
 It merges the four guards it replaced (tuthmosis-two's, tuthmosis-ops', ktn-shopify's and
 tuthmosis-erp's), whose comments gave the reason for each shape; the reasons are kept below. Nothing
@@ -50,9 +50,9 @@ ORIGINAL = Path(".githooks/secret_guard.py")
 # "service-account", and `DNS_API_TOKEN` and `…-208c10.secret` have no extension a rule knew
 # (tuthmosis-two's ops/, since moved to tuthmosis-ops). A SQLite file kept each dev store's Shopify
 # access token and refresh token (tuthmosis-two#898); the Firebase CLI's and the Firestore emulator's
-# logs can hold the whole environment they ran in (ktn-shopify#2).
+# logs can hold the whole environment they ran in (ktn-shopify#2). `.dev.vars` is wrangler's `.env`.
 SECRET_NAME = re.compile(
-    r"(^|/)(\.env(\..+)?|.*\.env|.*\.local|.*client_secret.*|.*service-account.*\.json"
+    r"(^|/)(\.env(\..+)?|\.dev\.vars(\..+)?|.*\.env|.*\.local|.*client_secret.*|.*service-account.*\.json"
     r"|.*credentials.*\.json|.*\.(pem|p12|pfx|p8|key|secret)|.*\.sqlite(-journal)?"
     r"|(firebase|firestore)-debug\.log|.*_(TOKEN|SECRET|KEY|PASSWORD)|id_rsa|id_ed25519)$"
 )
@@ -62,9 +62,9 @@ PLACEHOLDER_NAME = re.compile(r"(^|/)(\.env\.(.+\.)?(template|example)|.*\.(temp
 
 # --- By content ------------------------------------------------------------------------------------
 #
-# Live-only prefixes. `sk_test_` and `whsec_xxx` are placeholder shapes that turn up in notes, and
-# matching them trains the reflex to reach for --no-verify, which costs more than it catches. Each
-# needs a long run after its prefix, so `re_xxx`, `shpat_xxx` or a webhook URL with `<token>` in a
+# Live-only prefixes. `sk_test_` is a placeholder shape that turns up in notes, and
+# matching it trains the reflex to reach for --no-verify, which costs more than it catches. Each
+# needs a long run after its prefix, so `re_xxx`, `whsec_xxx`, `shpat_xxx` or a webhook URL with `<token>` in a
 # runbook still pass. `re_`, `shp..._` and `EAAA` must start a word: `store_` and `before_` end in
 # `re_`, and `EAAA` turns up inside base64, as in a 1x1 PNG a storefront test inlines.
 #
@@ -73,8 +73,10 @@ TOKENS = [
     ("a GitHub token", r"(^|[^A-Za-z0-9_])(ghp_|ghu_|ghs_|gho_|ghr_|github_pat_)[A-Za-z0-9_]{20,}"),
     ("a Cloudflare token", r"cfut_[A-Za-z0-9_-]{30,}"),
     ("a Stripe live key", r"(sk|rk)_live_[A-Za-z0-9]{20,}"),
+    ("a Stripe webhook secret", r"(^|[^A-Za-z0-9_])whsec_[A-Za-z0-9+/=]{24,}"),
     ("an AWS access key id", r"AKIA[A-Z0-9]{16}"),
     ("a Slack token", r"xox[baprs]-[A-Za-z0-9-]{10,}"),
+    ("a Slack webhook", r"hooks\.slack\.com/(services|workflows|triggers)/[A-Za-z0-9/]{20,}"),
     ("a private key", r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
     ("a Resend key", r"(^|[^A-Za-z0-9_])re_[A-Za-z0-9_]{20,}"),
     ("a Square access token", r"(^|[^A-Za-z0-9_+/=-])EAAA[A-Za-z0-9_-]{40,}"),
@@ -90,8 +92,10 @@ TOKENS = [
     ("a Google OAuth access token", r"(^|[^A-Za-z0-9_])ya29\.[A-Za-z0-9_-]{20,}"),
     ("a Google OAuth refresh token", r"(^|[^A-Za-z0-9_./-])1//0[A-Za-z0-9_-]{30,}"),
     ("a Google OAuth client secret", r"(^|[^A-Za-z0-9_])GOCSPX-[A-Za-z0-9_-]{20,}"),
-    # A Discord webhook URL carries its token in its path.
-    ("a Discord webhook", r"https://([a-z]+\.)?discord(app)?\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]{20,}"),
+    # A Discord webhook URL carries its token in its path, with the API's version before it or without.
+    ("a Discord webhook", r"https://([a-z]+\.)?discord(app)?\.com/api/(v[0-9]+/)?webhooks/[0-9]+/[A-Za-z0-9_-]{20,}"),
+    # A digit and a letter both, as in live_assignment: `Bearer your-token-goes-here-in-production` is a placeholder.
+    ("a bearer token", r"[Bb]earer\s+(?=[A-Za-z0-9._~+/-]*[0-9])(?=[0-9._~+/-]*[A-Za-z])[A-Za-z0-9._~+/=-]{30,}"),
 ]
 TOKENS = [(what, re.compile(pattern)) for what, pattern in TOKENS]
 
@@ -102,11 +106,25 @@ TOKENS = [(what, re.compile(pattern)) for what, pattern in TOKENS]
 # value must be 30 or more opaque characters (tuthmosis-two#727, decision 6), so GA4's 22-character
 # Measurement Protocol secret isn't caught here; the dot is in the set for a Discord bot token.
 ASSIGNMENT = re.compile(r"""[A-Z0-9_]*(SECRET|TOKEN|KEY|PASSWORD)[A-Z0-9_]*["']?\s*[:=]\s*["']?([A-Za-z0-9_+/=.-]{30,})""")
+# The same under a name that isn't all capitals, as JSON, TOML, Python and TypeScript write one
+# (`"webhook_secret": "…"`, `clientSecret: '…'`): the word last in the name, or `key` only after a word that makes it a
+# credential, since `cache_key` and `key` hold anything. Square's version_token and a page_token say where a reader is
+# and open nothing, and neither does a public key. A value with no quotes ends its line, and has 16 letters and digits
+# together: code calls a name there, and Cloud Run's `secret: relay-api-key-2` is one of Secret Manager's names.
+LOWER_ASSIGNMENT = re.compile(
+    r"""(?<![A-Za-z0-9_-])(?![A-Za-z0-9_-]*(?:(?:[Vv]ersion|[Pp]age)[_-]?[Tt]oken|[Pp]ublic|[Pp]ublishable))"""
+    r"""(?P<name>[A-Za-z0-9_-]*(?:[Ss]ecret|[Tt]oken|[Pp]assword|(?:[Aa]pi|[Aa]ccess|[Pp]rivate|[Ss]ecret|[Aa]uth"""
+    r"""|[Ss]igning|[Ee]ncryption|[Ww]ebhook|[Cc]lient)[_-]?[Kk]ey))["']?\s*[:=]\s*"""
+    r"""(?:["'](?P<quoted>[A-Za-z0-9_+/=.-]{30,})["']"""
+    r"""|(?=[A-Za-z0-9_+/=-]*[A-Za-z0-9]{16})(?P<bare>[A-Za-z0-9_+/=-]{30,})\s*(?:[#;].*)?$)"""
+)
 # Public by design, shipped to the browser: a reCAPTCHA or Turnstile site key, every NEXT_PUBLIC_*.
 PUBLIC_NAME = re.compile(r"[A-Z0-9_]*(PUBLIC|SITE_KEY)")
 # Cloudflare's published Turnstile test secrets (`1x000…0AA`, `2x…`, `3x…`), which pass or fail every
 # token: tuthmosis-ops' env templates name them. A live secret is `0x4AAAA…` and random.
 TEST_VALUE = re.compile(r"[0-9]x0{20,}[A-Z]{2}")
+# Firebase's own web config, which ships to the browser too: `apiKey: "AIza…"`.
+FIREBASE_KEY = re.compile(r"AIza[A-Za-z0-9_-]{35}")
 
 
 def live_assignment(line: str) -> bool:
@@ -114,10 +132,10 @@ def live_assignment(line: str) -> bool:
     word or a reference (`your_square_access_token_here`, `process.env.…`), and one with no letter is
     a zeroed fixture, like an all-zero UUID: neither is refused. A random 30-character key with no
     digit or no letter is rare enough to accept."""
-    for match in ASSIGNMENT.finditer(line):
-        if PUBLIC_NAME.match(match.group(0)):
-            continue
-        value = match.group(2)
+    values = [m.group(2) for m in ASSIGNMENT.finditer(line) if not PUBLIC_NAME.match(m.group(0))]
+    values += [m.group("quoted") or m.group("bare") for m in LOWER_ASSIGNMENT.finditer(line)
+               if m.group("name") != "apiKey" or not FIREBASE_KEY.fullmatch(m.group("quoted") or "")]
+    for value in values:
         if TEST_VALUE.fullmatch(value):
             continue
         if re.search(r"[0-9]", value) and re.search(r"[A-Za-z]", value):
@@ -252,10 +270,11 @@ def staged_paths() -> list:
 
 def added_lines(path: str) -> list:
     """The lines the index adds to `path`, without the diff's `+`, so a rule's `^` is the line's
-    start. Diffed by its new path alone with --no-renames, so a renamed file reads whole."""
+    start. Diffed by its new path alone with --no-renames, so a renamed file reads whole, and with --text, or git
+    prints nothing of a file it takes for a binary one. UTF-16 is ASCII with a NUL beside each letter."""
     out = git(
-        "diff", "--cached", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "-U0", "--", path
-    ).decode("utf-8", "replace")
+        "diff", "--cached", "--text", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "-U0", "--", path
+    ).replace(b"\0", b"").decode("utf-8", "replace")
     lines, in_hunk = [], False
     for line in out.split("\n"):
         if line.startswith("@@"):
@@ -265,8 +284,26 @@ def added_lines(path: str) -> list:
     return lines
 
 
+def lost_additions() -> bool:
+    """Whether the additions file is gone from beside this script while the last commit or the index still holds it: a
+    repo with none of its own never had one, and this one's rules would be dropped without a word."""
+    if ADDITIONS.is_file():
+        return False
+    name = (ORIGINAL.parent / ADDITIONS.name).as_posix()
+    if git("ls-files", "--", name):
+        return True
+    try:
+        git("rev-parse", "--verify", "-q", "HEAD^{commit}")
+    except subprocess.CalledProcessError:  # no commit yet
+        return False
+    return bool(git("ls-tree", "--full-tree", "HEAD", "--", name))
+
+
 def check_staged() -> int:
     try:
+        if lost_additions():
+            raise ValueError(f"{ADDITIONS.name} is gone, though git has it. Restore it, or write {{}} there to "
+                             "drop its rules")
         additions = Additions.load()
     except ValueError as exc:
         print(f"✗ The secret guard can't read its additions: {exc}")
